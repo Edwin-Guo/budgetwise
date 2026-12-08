@@ -7,6 +7,7 @@
  * It manages sidebar visibility using the shadcn sidebar provider.
  * It displays a shared header and responsive navigation controls.
  * It renders each page inside the main application content area.
+ * It requires a logged in user, and sends visitors to the login page.
  */
 
 import { AppSidebar } from "@/components/app-sidebar";
@@ -18,6 +19,7 @@ import {
 
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
+import RequireAuth from "@/components/RequireAuth";
 
 export default function MainLayout({
   children,
@@ -25,6 +27,7 @@ export default function MainLayout({
   children: React.ReactNode;
 }) {
   return (
+    <RequireAuth>
     <SidebarProvider>
 
       {/* Shared application sidebar */}
@@ -64,5 +67,6 @@ export default function MainLayout({
       </SidebarInset>
 
     </SidebarProvider>
+    </RequireAuth>
   );
 }

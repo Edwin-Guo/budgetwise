@@ -4,8 +4,9 @@
  * Date: December 7, 2026
  * Description: Displays the BudgetWise login interface.
  * It accepts the user's email address and password.
- * It validates required fields before submitting the form.
- * It provides temporary feedback while authentication is unavailable.
+ * It validates the fields with zod and React Hook Form before submitting.
+ * It signs the user in with Supabase Auth and redirects by role
+ * (administrators go to /admin, everyone else to /dashboard).
  * It displays a responsive login form using shadcn components.
  */
 
@@ -13,6 +14,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+
+import { supabase } from "@/lib/supabase";
+import { LoginInput, loginSchema } from "@/schemas/login";
 import {
   Wallet,
   Eye,
@@ -32,17 +39,51 @@ import {
 } from "@/components/ui/card";
 
 export default function LoginPage() {
-  // Login form state
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
 
-  // Temporary frontend submission handler
-  function handleLogin(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setMessage("Authentication will be available once the backend is connected.");
-  }
+  // Form state and zod validation
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<LoginInput>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: { email: "", password: "" },
+    mode: "onSubmit",
+  });
+
+  // Sign in with Supabase, then send the user to the right page for their role
+  const handleLogin = async ({ email, password }: LoginInput) => {
+    setMessage("");
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error || !data.user) {
+        setMessage("Please check your email and password.");
+        return;
+      }
+
+      // Role and status are stored in the profiles table
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("role, status")
+        .eq("id", data.user.id)
+        .single();
+
+      if (profile?.status === "suspended") {
+        await supabase.auth.signOut();
+        setMessage("This account has been suspended.");
+        return;
+      }
+      router.push(profile?.role === "admin" ? "/admin" : "/dashboard");
+    } catch {
+      setMessage("Could not reach the server. Check your connection and try again.");
+    }
+  };
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-12">
@@ -88,7 +129,7 @@ export default function LoginPage() {
 
           <CardContent>
 
-            <form onSubmit={handleLogin} className="space-y-5">
+            <form onSubmit={handleSubmit(handleLogin)} noValidate className="space-y-5">
 
               {/* Email field */}
               <div className="space-y-2">
@@ -98,11 +139,13 @@ export default function LoginPage() {
                   id="email"
                   type="email"
                   placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  {...register("email")}
                   autoComplete="email"
-                  required
+                  aria-invalid={!!errors.email}
                 />
+                {errors.email && (
+                  <p className="text-sm text-red-600">{errors.email.message}</p>
+                )}
               </div>
 
               {/* Password field */}
@@ -115,11 +158,10 @@ export default function LoginPage() {
                     id="password"
                     type={showPassword ? "text" : "password"}
                     placeholder="Enter your password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    {...register("password")}
                     autoComplete="current-password"
                     className="pr-10"
-                    required
+                    aria-invalid={!!errors.password}
                   />
 
                   <button
@@ -138,14 +180,18 @@ export default function LoginPage() {
                 </div>
               </div>
 
+              {errors.password && (
+                <p className="-mt-3 text-sm text-red-600">{errors.password.message}</p>
+              )}
+
               {/* Login button */}
-              <Button type="submit" className="w-full">
-                Log in
+              <Button type="submit" className="w-full" disabled={isSubmitting}>
+                {isSubmitting ? "Logging in..." : "Log in"}
               </Button>
 
-              {/* Temporary feedback */}
+              {/* Sign in feedback */}
               {message && (
-                <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-primary">
+                <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
                   {message}
                 </p>
               )}

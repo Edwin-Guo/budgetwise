@@ -7,12 +7,14 @@
  * It determines which navigation item is currently active.
  * It uses reusable shadcn sidebar components and Lucide icons.
  * It renders responsive navigation for financial management pages.
+ * It shows the logged in user's name, an admin link for administrators, and a log out button.
  */
 
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useAuth } from "@/components/AuthProvider";
 import {
   Wallet,
   LayoutDashboard,
@@ -22,6 +24,7 @@ import {
   ChartPie,
   Settings,
   LogOut,
+  ShieldCheck,
 } from "lucide-react";
 
 import {
@@ -74,6 +77,24 @@ const navigation = [
 export function AppSidebar() {
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
+  const router = useRouter();
+  const { profile, signOut } = useAuth();
+
+  // Name and initials shown in the footer
+  const displayName = profile?.full_name || profile?.email || "Account";
+  const initials = displayName
+    .split(" ")
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  // Log the user out and return to the login page
+  async function handleLogout() {
+    closeMobileMenu();
+    await signOut();
+    router.push("/login");
+  }
 
   // Close mobile navigation after selecting a page
   function closeMobileMenu() {
@@ -119,7 +140,10 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu className="gap-2">
 
-              {navigation.map((item) => {
+              {(profile?.role === "admin"
+                ? [...navigation, { title: "Admin Portal", url: "/admin", icon: ShieldCheck }]
+                : navigation
+              ).map((item) => {
                 const active =
                   pathname === item.url ||
                   pathname.startsWith(`${item.url}/`);
@@ -168,18 +192,18 @@ export function AppSidebar() {
 
       </SidebarContent>
 
-      {/* Temporary user profile and exit navigation */}
+      {/* Logged in user and log out */}
       <SidebarFooter className="border-t p-4">
 
         <div className="flex items-center gap-3 rounded-lg p-2">
 
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100 font-semibold text-primary">
-            DU
+            {initials}
           </div>
 
           <div className="min-w-0">
             <p className="text-sm font-semibold">
-              Demo User
+              {displayName}
             </p>
 
             <p className="text-xs text-muted-foreground">
@@ -189,14 +213,14 @@ export function AppSidebar() {
 
         </div>
 
-        <Link
-          href="/login"
-          onClick={closeMobileMenu}
-          className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-muted-foreground hover:bg-red-50 hover:text-red-600"
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-sm text-muted-foreground hover:bg-red-50 hover:text-red-600"
         >
           <LogOut className="h-5 w-5" />
           Log out
-        </Link>
+        </button>
 
       </SidebarFooter>
 

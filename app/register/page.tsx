@@ -4,8 +4,9 @@
  * Date: December 7, 2026
  * Description: Displays the BudgetWise registration page.
  * It accepts the user's name, email, and password.
- * It validates password length and matching passwords.
- * It provides feedback before backend authentication is implemented.
+ * It validates the fields with zod and React Hook Form before submitting.
+ * It creates the account with Supabase Auth and sends the full name along,
+ * so the database trigger can store it in the profiles table.
  * It renders a responsive registration form using shadcn components.
  */
 
@@ -13,6 +14,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+
+import { supabase } from "@/lib/supabase";
+import { SignUpInput, signUpSchema } from "@/schemas/signUp";
 import { Wallet, ArrowLeft, Eye, EyeOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -27,42 +34,46 @@ import {
 } from "@/components/ui/card";
 
 export default function RegisterPage() {
-  // Registration form state
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  // Validate registration information
-  function handleRegister(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  // Form state and zod validation
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<SignUpInput>({
+    resolver: zodResolver(signUpSchema),
+    defaultValues: { fullName: "", email: "", password: "", confirmPassword: "" },
+    mode: "onSubmit",
+  });
 
+  // Create the account in Supabase Auth. The full name travels in the sign up
+  // metadata so the database trigger can copy it into the profiles table.
+  const handleRegister = async ({ fullName, email, password }: SignUpInput) => {
     setError("");
     setMessage("");
-
-    if (!fullName.trim()) {
-      setError("Please enter your full name.");
-      return;
+    try {
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { full_name: fullName } },
+      });
+      if (signUpError) {
+        setError(signUpError.message);
+      } else if (!data.session) {
+        // Email confirmation is turned on in Supabase
+        setMessage("Check your email to confirm your account.");
+      } else {
+        router.push("/dashboard");
+      }
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
     }
-
-    if (password.length < 8) {
-      setError("Password must contain at least 8 characters.");
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-
-    setMessage(
-      "Registration will be available once the backend is connected."
-    );
-  }
+  };
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-12">
@@ -111,7 +122,8 @@ export default function RegisterPage() {
           <CardContent>
 
             <form
-              onSubmit={handleRegister}
+              onSubmit={handleSubmit(handleRegister)}
+              noValidate
               className="space-y-5"
             >
 
@@ -125,11 +137,13 @@ export default function RegisterPage() {
                 <Input
                   id="fullName"
                   placeholder="Enter your full name"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
+                  {...register("fullName")}
                   autoComplete="name"
-                  required
+                  aria-invalid={!!errors.fullName}
                 />
+                {errors.fullName && (
+                  <p className="text-sm text-red-600">{errors.fullName.message}</p>
+                )}
 
               </div>
 
@@ -144,11 +158,13 @@ export default function RegisterPage() {
                   id="email"
                   type="email"
                   placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  {...register("email")}
                   autoComplete="email"
-                  required
+                  aria-invalid={!!errors.email}
                 />
+                {errors.email && (
+                  <p className="text-sm text-red-600">{errors.email.message}</p>
+                )}
 
               </div>
 
@@ -165,11 +181,10 @@ export default function RegisterPage() {
                     id="password"
                     type={showPassword ? "text" : "password"}
                     placeholder="Create a password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    {...register("password")}
                     autoComplete="new-password"
                     className="pr-10"
-                    required
+                    aria-invalid={!!errors.password}
                   />
 
                   <button
@@ -192,6 +207,9 @@ export default function RegisterPage() {
                 <p className="text-xs text-muted-foreground">
                   Must contain at least 8 characters.
                 </p>
+                {errors.password && (
+                  <p className="text-sm text-red-600">{errors.password.message}</p>
+                )}
 
               </div>
 
@@ -208,13 +226,10 @@ export default function RegisterPage() {
                     id="confirmPassword"
                     type={showConfirmPassword ? "text" : "password"}
                     placeholder="Re-enter your password"
-                    value={confirmPassword}
-                    onChange={(e) =>
-                      setConfirmPassword(e.target.value)
-                    }
+                    {...register("confirmPassword")}
                     autoComplete="new-password"
                     className="pr-10"
-                    required
+                    aria-invalid={!!errors.confirmPassword}
                   />
 
                   <button
@@ -237,6 +252,9 @@ export default function RegisterPage() {
                   </button>
 
                 </div>
+                {errors.confirmPassword && (
+                  <p className="text-sm text-red-600">{errors.confirmPassword.message}</p>
+                )}
 
               </div>
 
@@ -260,8 +278,8 @@ export default function RegisterPage() {
               )}
 
               {/* Registration button */}
-              <Button type="submit" className="w-full">
-                Create Account
+              <Button type="submit" className="w-full" disabled={isSubmitting}>
+                {isSubmitting ? "Creating account..." : "Create Account"}
               </Button>
 
             </form>

@@ -3,16 +3,20 @@
  * Developer: Stephanie Marquez
  * Date: December 7, 2026
  * Description: Displays the BudgetWise administrator dashboard.
- * It receives temporary user account and application activity records.
+ * It loads user accounts from the admin API (/api/admin/users) on page load.
  * It filters users by name, email, and account status.
- * It processes temporary account suspension and restoration actions.
+ * It suspends and restores accounts by sending PATCH requests to the API.
  * It displays administrative summaries using shadcn components.
  */
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+
+import { authFetch } from "@/lib/authFetch";
+import { useAuth } from "@/components/AuthProvider";
 
 import {
   ShieldCheck,
@@ -65,65 +69,45 @@ type UserAccount = {
   transactions: number;
 };
 
-// Temporary sample user accounts
-const initialUsers: UserAccount[] = [
-  {
-    id: 1,
-    name: "Admin User",
-    email: "admin@example.com",
-    role: "admin",
-    status: "active",
-    joined: "2026-12-01",
-    transactions: 0,
-  },
-  {
-    id: 2,
-    name: "Alex Morgan",
-    email: "alex@example.com",
-    role: "user",
-    status: "active",
-    joined: "2026-12-02",
-    transactions: 25,
-  },
-  {
-    id: 3,
-    name: "Jamie Smith",
-    email: "jamie@example.com",
-    role: "user",
-    status: "active",
-    joined: "2026-12-03",
-    transactions: 18,
-  },
-  {
-    id: 4,
-    name: "Taylor Lee",
-    email: "taylor@example.com",
-    role: "user",
-    status: "suspended",
-    joined: "2026-12-04",
-    transactions: 12,
-  },
-  {
-    id: 5,
-    name: "Jordan Wilson",
-    email: "jordan@example.com",
-    role: "user",
-    status: "active",
-    joined: "2026-12-05",
-    transactions: 32,
-  },
-];
-
 export default function AdminPage() {
   // User management state
-  const [users, setUsers] =
-    useState<UserAccount[]>(initialUsers);
+  const router = useRouter();
+  const { signOut } = useAuth();
+
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
 
   const [selectedUser, setSelectedUser] =
     useState<UserAccount | null>(null);
+
+  // Load every account from the admin API when the page opens
+  useEffect(() => {
+    const loadUsers = async () => {
+      try {
+        const response = await authFetch("/api/admin/users");
+        if (!response.ok) {
+          const body = await response.json();
+          setLoadError(body.error ?? "Could not load accounts.");
+        } else {
+          setUsers(await response.json());
+        }
+      } catch {
+        setLoadError("Could not reach the server.");
+      }
+      setLoading(false);
+    };
+    loadUsers();
+  }, []);
+
+  // Log out and return to the login page
+  const handleLogout = async () => {
+    await signOut();
+    router.push("/login");
+  };
 
   // Calculate administrative summaries
   const totalUsers = users.length;
@@ -155,25 +139,32 @@ export default function AdminPage() {
     return matchesSearch && matchesFilter;
   });
 
-  // Temporarily update account status
-  function handleStatusChange() {
+  // Suspend or restore the selected account through the API
+  async function handleStatusChange() {
     if (!selectedUser || selectedUser.role === "admin") {
       return;
     }
 
-    setUsers((previous) =>
-      previous.map((user) =>
-        user.id === selectedUser.id
-          ? {
-              ...user,
-              status:
-                user.status === "active"
-                  ? "suspended"
-                  : "active",
-            }
-          : user
-      )
-    );
+    const newStatus =
+      selectedUser.status === "active" ? "suspended" : "active";
+
+    const response = await authFetch("/api/admin/users/" + selectedUser.id, {
+      method: "PATCH",
+      body: JSON.stringify({ status: newStatus }),
+    });
+
+    if (response.ok) {
+      setUsers((previous) =>
+        previous.map((user) =>
+          user.id === selectedUser.id
+            ? { ...user, status: newStatus }
+            : user
+        )
+      );
+    } else {
+      const body = await response.json();
+      setLoadError(body.error ?? "Could not update the account.");
+    }
 
     setSelectedUser(null);
   }
@@ -241,13 +232,14 @@ export default function AdminPage() {
               Administrator
             </Badge>
 
-            <Link
-              href="/login"
-              className="flex items-center gap-2 text-sm text-muted-foreground hover:text-red-600"
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center gap-2 text-sm text-muted-foreground hover:text-red-600 transition cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
               Log out
-            </Link>
+            </button>
 
           </div>
 
@@ -265,7 +257,6 @@ export default function AdminPage() {
               Admin Dashboard
             </h1>
 
-            <Badge variant="secondary">Demo</Badge>
           </div>
 
           <p className="mt-2 text-muted-foreground">
@@ -521,12 +512,17 @@ export default function AdminPage() {
 
         </Card>
 
-        {/* Temporary development notice */}
-        <p className="text-center text-xs text-muted-foreground">
-          Frontend demo only. Administrator authentication,
-          permissions, and account status enforcement
-          require backend integration.
-        </p>
+        {/* Status messages from the API */}
+        {loading && (
+          <p role="status" className="text-center text-sm text-muted-foreground">
+            Loading accounts...
+          </p>
+        )}
+        {loadError && (
+          <p role="alert" className="rounded-lg bg-red-50 p-3 text-center text-sm text-red-600">
+            {loadError}
+          </p>
+        )}
 
       </main>
 
@@ -551,7 +547,7 @@ export default function AdminPage() {
             <DialogDescription>
               Confirm the account status change for{" "}
               {selectedUser?.name}.
-              This is a temporary frontend demonstration.
+              Suspended users are logged out and cannot use the API.
             </DialogDescription>
 
           </DialogHeader>
