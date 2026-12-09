@@ -289,7 +289,7 @@ export default function DashboardPage() {
 
             <ChartContainer
               config={chartConfig}
-              className="h-[300px] w-full"
+              className="h-75 w-full"
             >
 
               <BarChart accessibilityLayer data={chartData}>

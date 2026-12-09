@@ -345,7 +345,7 @@ export default function ReportsPage() {
 
                 <ChartContainer
                   config={spendingConfig}
-                  className="mx-auto h-[280px] w-full"
+                  className="mx-auto h-70 w-full"
                 >
 
                   <PieChart>
@@ -414,7 +414,7 @@ export default function ReportsPage() {
 
             ) : (
 
-              <div className="flex h-[320px] items-center justify-center text-sm text-muted-foreground">
+              <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
                 No expense records for this month.
               </div>
 
@@ -441,7 +441,7 @@ export default function ReportsPage() {
 
             <ChartContainer
               config={comparisonConfig}
-              className="h-[350px] w-full"
+              className="h-87.5 w-full"
             >
 
               <BarChart accessibilityLayer data={chartData}>
@@ -511,7 +511,7 @@ export default function ReportsPage() {
 
           <ChartContainer
             config={balanceConfig}
-            className="h-[280px] w-full"
+            className="h-70 w-full"
           >
 
             <LineChart accessibilityLayer data={chartData}>
