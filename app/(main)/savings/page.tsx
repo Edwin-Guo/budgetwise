@@ -7,11 +7,16 @@
  * It validates and processes goal creation, updates, and deletions.
  * It calculates savings progress and remaining target amounts.
  * It displays savings summaries using responsive shadcn components.
+ * 
+ * Modified: Edwin Guo
+ * Date: December 8, 2026
+ * Now connects the saving goals page to the database through api routes.
+ * Date no longer optional as schema did not accept null
  */
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Plus,
   Pencil,
@@ -46,33 +51,16 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { authFetch } from "@/lib/authFetch";
 
 // Savings goal data structure
 type SavingsGoal = {
   id: number;
   name: string;
-  target: number;
-  saved: number;
-  deadline: string;
+  target_amount: number;
+  current_amount: number;
+  target_date: string;
 };
-
-// Temporary sample savings goals
-const initialGoals: SavingsGoal[] = [
-  {
-    id: 1,
-    name: "Emergency Fund",
-    target: 2000,
-    saved: 500,
-    deadline: "2027-06-30",
-  },
-  {
-    id: 2,
-    name: "Vacation",
-    target: 1500,
-    saved: 350,
-    deadline: "2027-07-01",
-  },
-];
 
 // Format financial values
 function formatMoney(amount: number) {
@@ -98,7 +86,7 @@ function formatDate(date: string) {
 export default function SavingsPage() {
   // Savings goal state
   const [goals, setGoals] =
-    useState<SavingsGoal[]>(initialGoals);
+    useState<SavingsGoal[]>([]);
 
   // Dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -123,22 +111,48 @@ export default function SavingsPage() {
   const [contributionError, setContributionError] =
     useState("");
 
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  
   // Calculate savings summaries
   const totalSaved = goals.reduce(
-    (total, goal) => total + goal.saved,
+    (total, goal) => total + goal.current_amount,
     0
   );
 
   const totalTarget = goals.reduce(
-    (total, goal) => total + goal.target,
+    (total, goal) => total + goal.target_amount,
     0
   );
 
   const completedGoals = goals.filter(
-    (goal) => goal.saved >= goal.target
+    (goal) => goal.current_amount >= goal.target_amount
   ).length;
 
   const activeGoals = goals.length - completedGoals;
+  // Runs when the page loads
+  useEffect(() => {
+    // Tries to load the saving goals
+    const load = async () => {
+      try {
+        const goalRes = await authFetch("/api/saving-goals");
+
+        if (!goalRes.ok) {
+          setLoadError("Could not load savings goals.");
+          setLoading(false);
+          return;
+        }
+        
+        const goalRows = await goalRes.json();
+        setGoals(goalRows);
+      } catch {
+        setLoadError("Could not load savings goals.");
+      }
+      setLoading(false);
+    };
+    load();
+  }, []);
 
   // Open a new goal form
   function openAddDialog() {
@@ -155,15 +169,15 @@ export default function SavingsPage() {
   function openEditDialog(goal: SavingsGoal) {
     setEditingId(goal.id);
     setName(goal.name);
-    setTarget(goal.target.toString());
-    setSaved(goal.saved.toString());
-    setDeadline(goal.deadline);
+    setTarget(goal.target_amount.toString());
+    setSaved(goal.current_amount.toString());
+    setDeadline(goal.target_date);
     setError("");
     setDialogOpen(true);
   }
 
   // Create or update a savings goal
-  function handleSave(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSave(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
 
     const targetAmount = Number(target);
@@ -171,6 +185,7 @@ export default function SavingsPage() {
 
     if (
       !name.trim() ||
+      !deadline ||
       !Number.isFinite(targetAmount) ||
       targetAmount < 0.01 ||
       !Number.isFinite(savedAmount) ||
@@ -180,22 +195,37 @@ export default function SavingsPage() {
       return;
     }
 
-    const goal: SavingsGoal = {
-      id: editingId ?? Date.now(),
+    const body = {
       name: name.trim(),
-      target: Math.round(targetAmount * 100) / 100,
-      saved: Math.round(savedAmount * 100) / 100,
-      deadline,
+      target_amount: Math.round(targetAmount * 100) / 100,
+      current_amount: Math.round(savedAmount * 100) / 100,
+      target_date: deadline,
     };
+    const response = await authFetch(
+      // Checks to see if there's an id to the element being edited, if not then it's adding 
+      editingId !== null ? "/api/saving-goals/" + editingId : "/api/saving-goals",
+      {
+        method: editingId !== null ? "PUT" : "POST",
+        body: JSON.stringify(body),
+      }
+    );
+    
+    if (!response.ok) {
+      const result = await response.json();
+      setError(result.error ?? "Could not save savings goal.");
+      return;
+    }
+    
+    const savedGoal: SavingsGoal = await response.json();
 
     if (editingId !== null) {
       setGoals((previous) =>
         previous.map((item) =>
-          item.id === editingId ? goal : item
+          item.id === editingId ? savedGoal : item
         )
       );
     } else {
-      setGoals((previous) => [...previous, goal]);
+      setGoals((previous) => [...previous, savedGoal]);
     }
 
     setDialogOpen(false);
@@ -210,36 +240,58 @@ export default function SavingsPage() {
   }
 
   // Add a contribution to a savings goal
-  function handleContribution(
-    e: React.FormEvent<HTMLFormElement>
-  ) {
+  async function handleContribution(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-
+    if (contributionId === null) return;
+    if (!selectedGoal) return;
     const amount = Number(contribution);
+    const newTotal = Math.round((selectedGoal.current_amount + amount) * 100) / 100;
 
     if (!Number.isFinite(amount) || amount < 0.01) {
       setContributionError("Enter a valid savings amount.");
       return;
     }
+    // Adds to the saved budget amount
+    const response = await authFetch( 
+      "/api/saving-goals/" + contributionId,
+      {
+        method: "PATCH",
+        body: JSON.stringify({current_amount: newTotal}),
+      }
+    ); 
+    if (!response.ok) {
+      const result = await response.json();
+      setContributionError(result.error ?? "Could not save contribution.");
+      return;
+    }
+
+    const updated: SavingsGoal = await response.json();
 
     setGoals((previous) =>
-      previous.map((goal) =>
-        goal.id === contributionId
-          ? {
-              ...goal,
-              saved: Math.round(
-                (goal.saved + amount) * 100
-              ) / 100,
-            }
-          : goal
-      )
+      previous.map((goal) => (goal.id === contributionId ? updated : goal))
     );
 
     setContributionId(null);
   }
 
   // Delete a savings goal
-  function handleDelete() {
+  async function handleDelete() {
+
+    if (deleteId === null) return;
+    // Attempts to delete the savings goal based on the id
+    const response = await authFetch(
+      "/api/saving-goals/" + deleteId,
+      {
+        method: "DELETE",
+      }
+    );
+    if (!response.ok) {
+      const result = await response.json();
+      setLoadError(result.error ?? "Could not delete saving goal.");
+      setDeleteId(null);
+      return;
+    }
+
     setGoals((previous) =>
       previous.filter((goal) => goal.id !== deleteId)
     );
@@ -305,6 +357,19 @@ export default function SavingsPage() {
         </Button>
 
       </div>
+
+      {/* Loading message and error message if exists */}
+      {loading && (
+        <p role="status" className="text-center text-sm text-muted-foreground">
+          Loading saving goals...
+        </p>
+      )}
+
+      {loadError && (
+        <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+          {loadError}
+        </p>
+      )}
 
       {/* Savings summary cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -383,15 +448,15 @@ export default function SavingsPage() {
 
         {goals.map((goal) => {
           const percentage = Math.round(
-            (goal.saved / goal.target) * 100
+            (goal.current_amount / goal.target_amount) * 100
           );
 
           const remaining = Math.max(
-            goal.target - goal.saved,
+            goal.target_amount - goal.current_amount,
             0
           );
 
-          const completed = goal.saved >= goal.target;
+          const completed = goal.current_amount >= goal.target_amount;
 
           const Icon = goal.name.toLowerCase().includes("emergency")
             ? ShieldCheck
@@ -457,11 +522,11 @@ export default function SavingsPage() {
                 <div>
 
                   <p className="text-3xl font-bold text-primary">
-                    {formatMoney(goal.saved)}
+                    {formatMoney(goal.current_amount)}
                   </p>
 
                   <p className="mt-1 text-sm text-muted-foreground">
-                    of {formatMoney(goal.target)} target
+                    of {formatMoney(goal.target_amount)} target
                   </p>
 
                 </div>
@@ -509,7 +574,7 @@ export default function SavingsPage() {
                   </p>
 
                   <p className="mt-1 text-sm font-medium">
-                    {formatDate(goal.deadline)}
+                    {formatDate(goal.target_date)}
                   </p>
 
                 </div>
@@ -608,7 +673,7 @@ export default function SavingsPage() {
             <div className="space-y-2">
 
               <Label htmlFor="deadline">
-                Target date (optional)
+                Target date
               </Label>
 
               <Input
@@ -616,6 +681,7 @@ export default function SavingsPage() {
                 type="date"
                 value={deadline}
                 onChange={(e) => setDeadline(e.target.value)}
+                required
               />
 
             </div>
@@ -764,12 +830,6 @@ export default function SavingsPage() {
         </DialogContent>
 
       </Dialog>
-
-      {/* Temporary data notice */}
-      <p className="text-center text-xs text-muted-foreground">
-        Demo data only. Savings changes are temporary until
-        database integration.
-      </p>
 
     </div>
   );
