@@ -1,26 +1,8 @@
-
-/*
- * Developer: Stephanie Marquez
- * Date: December 7, 2026
- * Description: Manages income and expense records in BudgetWise.
- * It accepts transaction names, categories, amounts, types, and dates.
- * It validates and processes transaction additions, edits, and deletions.
- * It calculates financial totals and filters transaction records.
- * It displays financial information using responsive shadcn components.
- */
-
 "use client";
 
-import { useState } from "react";
-import {
-  Plus,
-  Search,
-  Pencil,
-  Trash2,
-  TrendingUp,
-  TrendingDown,
-  Wallet,
-} from "lucide-react";
+import { useState, useEffect } from "react";
+import { supabase } from "@/lib/supabase";
+import { Plus, Search, Pencil, Trash2, Wallet, TrendingUp, TrendingDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,106 +10,23 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
+  Card, CardContent, CardHeader, CardTitle, CardDescription,
 } from "@/components/ui/card";
 
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+  DialogDescription, DialogFooter,
 } from "@/components/ui/dialog";
 
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 
-// Transaction data structure
-type Transaction = {
-  id: number;
-  name: string;
-  category: string;
-  type: "income" | "expense";
-  amount: number;
-  date: string;
-};
+import type { TransactionInput } from "@/schemas/transaction";
+import type { CategoryInput } from "@/schemas/category";
 
-// Temporary sample records
-const initialTransactions: Transaction[] = [
-  {
-    id: 1,
-    name: "Monthly Salary",
-    category: "Salary",
-    type: "income",
-    amount: 3500,
-    date: "2026-12-07",
-  },
-  {
-    id: 2,
-    name: "Monthly Rent",
-    category: "Housing",
-    type: "expense",
-    amount: 650,
-    date: "2026-12-06",
-  },
-  {
-    id: 3,
-    name: "Grocery Shopping",
-    category: "Groceries",
-    type: "expense",
-    amount: 195,
-    date: "2026-12-05",
-  },
-  {
-    id: 4,
-    name: "Clothing",
-    category: "Shopping",
-    type: "expense",
-    amount: 120,
-    date: "2026-12-04",
-  },
-  {
-    id: 5,
-    name: "Transportation",
-    category: "Transportation",
-    type: "expense",
-    amount: 85,
-    date: "2026-12-03",
-  },
-];
-
-// Available transaction categories
-const incomeCategories = [
-  "Salary",
-  "Freelance",
-  "Investment",
-  "Gift",
-  "Other Income",
-];
-
-const expenseCategories = [
-  "Housing",
-  "Groceries",
-  "Transportation",
-  "Shopping",
-  "Food & Dining",
-  "Entertainment",
-  "Education",
-  "Healthcare",
-  "Bills & Utilities",
-  "Other Expense",
-];
+type Transaction = TransactionInput & { id: number };
+type Category = CategoryInput & { id: number };
 
 function formatMoney(amount: number) {
   return new Intl.NumberFormat("en-CA", {
@@ -136,581 +35,419 @@ function formatMoney(amount: number) {
   }).format(amount);
 }
 
-function today() {
-  const date = new Date();
+// Send authenticated requests to the existing APIs
+async function apiRequest(url: string, method = "GET", body?: TransactionInput) {
+  const { data } = await supabase.auth.getSession();
 
-  return `${date.getFullYear()}-${String(
-    date.getMonth() + 1
-  ).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  if (!data.session) {
+    throw new Error("Please log in first.");
+  }
+
+  const options = {
+    method,
+    headers: {
+      Authorization: `Bearer ${data.session.access_token}`,
+      "Content-Type": "application/json",
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  };
+
+  let response = await fetch(url, options);
+
+  if (method === "PATCH" && response.status === 405) {
+    response = await fetch(url, { ...options, method: "PUT" });
+  }
+
+  const result = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(result?.error || "Request failed.");
+  }
+
+  return result;
 }
 
 export default function TransactionsPage() {
-  // Transaction and filter state
-  const [transactions, setTransactions] =
-    useState<Transaction[]>(initialTransactions);
-
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
 
-  // Dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
 
-  // Form state
   const [name, setName] = useState("");
   const [type, setType] = useState<"income" | "expense">("expense");
-  const [category, setCategory] = useState("Groceries");
+  const [category, setCategory] = useState("");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState("");
+
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  // Calculate financial totals
-  const totalIncome = transactions
-    .filter((item) => item.type === "income")
-    .reduce((total, item) => total + item.amount, 0);
+  // Load transactions and categories from Supabase
+  async function loadData() {
+    try {
+      const [records, categoryRecords] = await Promise.all([
+        apiRequest("/api/transactions"),
+        apiRequest("/api/categories"),
+      ]);
 
-  const totalExpenses = transactions
-    .filter((item) => item.type === "expense")
-    .reduce((total, item) => total + item.amount, 0);
+      setTransactions(records);
+      setCategories(categoryRecords);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
-  const totalBalance = totalIncome - totalExpenses;
+  useEffect(() => {
+    loadData();
+  }, []);
 
-  // Search and filter records
-  const filteredTransactions = transactions
-    .filter((item) => {
-      const query = search.toLowerCase();
+  function categoryName(id: number) {
+    return categories.find((c) => c.id === id)?.name || "Uncategorized";
+  }
 
-      const matchesSearch =
-        item.name.toLowerCase().includes(query) ||
-        item.category.toLowerCase().includes(query);
-
-      const matchesType =
-        filter === "all" || item.type === filter;
-
-      return matchesSearch && matchesType;
-    })
-    .sort((a, b) => b.date.localeCompare(a.date));
-
-  // Open the add transaction form
+  // Open the transaction form
   function openAddDialog() {
     setEditingId(null);
     setName("");
     setType("expense");
-    setCategory("Groceries");
+    setCategory("");
     setAmount("");
-    setDate(today());
+
+    const today = new Date();
+    setDate(
+      `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+    );
+
     setError("");
     setDialogOpen(true);
   }
 
-  // Populate the edit transaction form
   function openEditDialog(transaction: Transaction) {
     setEditingId(transaction.id);
-    setName(transaction.name);
+    setName(transaction.description);
     setType(transaction.type);
-    setCategory(transaction.category);
-    setAmount(transaction.amount.toString());
-    setDate(transaction.date);
+    setCategory(String(transaction.category_id));
+    setAmount(String(transaction.amount));
+    setDate(transaction.transaction_date);
     setError("");
     setDialogOpen(true);
   }
 
-  // Update categories when transaction type changes
-  function changeType(value: "income" | "expense") {
-    setType(value);
-
-    setCategory(
-      value === "income"
-        ? incomeCategories[0]
-        : expenseCategories[0]
-    );
-  }
-
-  // Save a new or existing transaction
-  function handleSave(e: React.FormEvent<HTMLFormElement>) {
+  // Save a transaction to Supabase
+  async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
 
-    const numericAmount = Number(amount);
-
-    if (
-      !name.trim() ||
-      !category ||
-      !date ||
-      !Number.isFinite(numericAmount) ||
-      numericAmount <= 0
-    ) {
-      setError("Please enter valid transaction information.");
+    if (!name.trim() || !category || Number(amount) <= 0 || !date) {
+      setError("Please complete all fields.");
       return;
     }
 
-    const transaction: Transaction = {
-      id: editingId ?? Date.now(),
-      name: name.trim(),
+    const transaction: TransactionInput = {
+      description: name.trim(),
       type,
-      category,
-      amount: Math.round(numericAmount * 100) / 100,
-      date,
+      category_id: Number(category),
+      amount: Number(amount),
+      transaction_date: date,
     };
 
-    if (editingId !== null) {
-      setTransactions((previous) =>
-        previous.map((item) =>
-          item.id === editingId ? transaction : item
-        )
-      );
-    } else {
-      setTransactions((previous) => [
-        transaction,
-        ...previous,
-      ]);
+    setSaving(true);
+
+    try {
+      if (editingId !== null) {
+        await apiRequest(
+          `/api/transactions/${editingId}`,
+          "PATCH",
+          transaction
+        );
+      } else {
+        await apiRequest("/api/transactions", "POST", transaction);
+      }
+
+      setDialogOpen(false);
+      await loadData();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
     }
+  }
 
-    setDialogOpen(false);
+  // Delete a transaction from Supabase
+  async function handleDelete() {
+    if (deleteId === null) return;
+
+    setSaving(true);
     setError("");
+
+    try {
+      await apiRequest(`/api/transactions/${deleteId}`, "DELETE");
+      setDeleteId(null);
+      await loadData();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
   }
 
-  // Remove a selected transaction
-  function handleDelete() {
-    setTransactions((previous) =>
-      previous.filter((item) => item.id !== deleteId)
-    );
+  const totalIncome = transactions
+    .filter((t) => t.type === "income")
+    .reduce((total, t) => total + Number(t.amount), 0);
 
-    setDeleteId(null);
-  }
-
-  const categories =
-    type === "income" ? incomeCategories : expenseCategories;
+  const totalExpenses = transactions
+    .filter((t) => t.type === "expense")
+    .reduce((total, t) => total + Number(t.amount), 0);
 
   const stats = [
-    {
-      title: "Total Income",
-      value: totalIncome,
-      icon: TrendingUp,
-      color: "text-emerald-600",
-      background: "bg-emerald-100",
-    },
-    {
-      title: "Total Expenses",
-      value: totalExpenses,
-      icon: TrendingDown,
-      color: "text-red-600",
-      background: "bg-red-100",
-    },
-    {
-      title: "Net Balance",
-      value: totalBalance,
-      icon: Wallet,
-      color: "text-primary",
-      background: "bg-emerald-100",
-    },
+    { title: "Total Income", value: totalIncome, icon: TrendingUp },
+    { title: "Total Expenses", value: totalExpenses, icon: TrendingDown },
+    { title: "Net Balance", value: totalIncome - totalExpenses, icon: Wallet },
   ];
+
+  const filteredTransactions = transactions
+    .filter((t) => {
+      const query = search.toLowerCase();
+
+      return (
+        (t.description.toLowerCase().includes(query) ||
+          categoryName(t.category_id).toLowerCase().includes(query)) &&
+        (filter === "all" || t.type === filter)
+      );
+    })
+    .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date));
+
+  if (loading) return <p>Loading transactions...</p>;
 
   return (
     <div className="mx-auto max-w-7xl space-y-8">
-
-      {/* Page heading */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">
-            Transactions
-          </h1>
-
-          <p className="mt-2 text-muted-foreground">
+          <h1 className="text-3xl font-bold">Transactions</h1>
+          <p className="text-muted-foreground">
             Manage and track your income and expenses.
           </p>
         </div>
 
-        <Button onClick={openAddDialog} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Add Transaction
+        <Button onClick={openAddDialog}>
+          <Plus className="h-4 w-4" /> Add Transaction
         </Button>
-
       </div>
 
-      {/* Financial summary cards */}
+      {error && !dialogOpen && deleteId === null && (
+        <p className="text-red-600">{error}</p>
+      )}
+
+      {/* Financial totals */}
       <div className="grid gap-4 sm:grid-cols-3">
-
-        {stats.map((stat) => {
-          const Icon = stat.icon;
-
-          return (
-            <Card key={stat.title} className="bg-white">
-
-              <CardHeader className="flex flex-row items-center justify-between">
-
-                <CardTitle className="text-sm font-medium text-muted-foreground">
-                  {stat.title}
-                </CardTitle>
-
-                <div className={`rounded-lg p-2 ${stat.background}`}>
-                  <Icon className={`h-5 w-5 ${stat.color}`} />
-                </div>
-
-              </CardHeader>
-
-              <CardContent>
-                <p className="text-2xl font-bold">
-                  {formatMoney(stat.value)}
-                </p>
-              </CardContent>
-
-            </Card>
-          );
-        })}
-
+        {stats.map((stat) => (
+          <Card key={stat.title} className="bg-white">
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle className="text-sm text-muted-foreground">
+                {stat.title}
+              </CardTitle>
+              <stat.icon className="h-5 w-5 text-primary" />
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold">{formatMoney(stat.value)}</p>
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
       {/* Transaction history */}
       <Card className="bg-white">
-
         <CardHeader>
           <CardTitle>Transaction History</CardTitle>
-
           <CardDescription>
-            View, search, edit, and manage your financial records.
+            View, search, edit and manage your financial records.
           </CardDescription>
         </CardHeader>
 
-        <CardContent className="space-y-6">
-
-          {/* Search and filter controls */}
-          <div className="flex flex-col gap-3 sm:flex-row">
-
+        <CardContent className="space-y-5">
+          <div className="flex gap-3">
             <div className="relative flex-1">
-
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-
+              <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder="Search transactions..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="pl-10"
-                aria-label="Search transactions"
+                className="pl-9"
               />
-
             </div>
 
             <select
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              aria-label="Filter transactions by type"
-              className="rounded-lg border bg-white px-4 py-2 text-sm"
+              className="rounded-lg border bg-white px-3"
             >
               <option value="all">All types</option>
               <option value="income">Income</option>
               <option value="expense">Expenses</option>
             </select>
-
           </div>
 
-          {/* Transaction table */}
-          <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Transaction</TableHead>
+                <TableHead>Category</TableHead>
+                <TableHead>Date</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Amount</TableHead>
+                <TableHead>Actions</TableHead>
+              </TableRow>
+            </TableHeader>
 
-            <Table>
-
-              <TableHeader>
+            <TableBody>
+              {filteredTransactions.length === 0 && (
                 <TableRow>
-                  <TableHead>Transaction</TableHead>
-                  <TableHead>Category</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead className="text-right">
-                    Amount
-                  </TableHead>
-                  <TableHead className="text-right">
-                    Actions
-                  </TableHead>
+                  <TableCell colSpan={6} className="py-8 text-center">
+                    No transactions found.
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
+              )}
 
-              <TableBody>
+              {filteredTransactions.map((t) => (
+                <TableRow key={t.id}>
+                  <TableCell>{t.description}</TableCell>
+                  <TableCell>{categoryName(t.category_id)}</TableCell>
+                  <TableCell>{t.transaction_date}</TableCell>
 
-                {filteredTransactions.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={6}
-                      className="py-12 text-center text-muted-foreground"
-                    >
-                      No transactions found.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredTransactions.map((transaction) => (
+                  <TableCell>
+                    <Badge variant="secondary">{t.type}</Badge>
+                  </TableCell>
 
-                    <TableRow key={transaction.id}>
+                  <TableCell className={
+                    t.type === "income" ? "text-green-600" : "text-red-600"
+                  }>
+                    {t.type === "income" ? "+" : "-"}
+                    {formatMoney(Number(t.amount))}
+                  </TableCell>
 
-                      <TableCell className="font-medium">
-                        {transaction.name}
-                      </TableCell>
+                  <TableCell>
+                    <Button variant="ghost" size="icon"
+                      onClick={() => openEditDialog(t)}
+                      aria-label="Edit transaction">
+                      <Pencil className="h-4 w-4" />
+                    </Button>
 
-                      <TableCell>
-                        <Badge variant="secondary">
-                          {transaction.category}
-                        </Badge>
-                      </TableCell>
-
-                      <TableCell className="text-muted-foreground">
-                        {transaction.date}
-                      </TableCell>
-
-                      <TableCell>
-                        <Badge
-                          className={
-                            transaction.type === "income"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-red-100 text-red-700"
-                          }
-                        >
-                          {transaction.type === "income"
-                            ? "Income"
-                            : "Expense"}
-                        </Badge>
-                      </TableCell>
-
-                      <TableCell
-                        className={`text-right font-semibold ${
-                          transaction.type === "income"
-                            ? "text-emerald-600"
-                            : "text-red-600"
-                        }`}
-                      >
-                        {transaction.type === "income" ? "+" : "-"}
-                        {formatMoney(transaction.amount)}
-                      </TableCell>
-
-                      <TableCell>
-
-                        <div className="flex justify-end gap-2">
-
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`Edit ${transaction.name}`}
-                            onClick={() => openEditDialog(transaction)}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`Delete ${transaction.name}`}
-                            className="text-red-500 hover:bg-red-50"
-                            onClick={() => setDeleteId(transaction.id)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-
-                        </div>
-
-                      </TableCell>
-
-                    </TableRow>
-                  ))
-                )}
-
-              </TableBody>
-
-            </Table>
-
-          </div>
+                    <Button variant="ghost" size="icon"
+                      onClick={() => {
+                        setError("");
+                        setDeleteId(t.id);
+                      }}
+                      aria-label="Delete transaction">
+                      <Trash2 className="h-4 w-4 text-red-500" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
 
           <p className="text-sm text-muted-foreground">
-            Showing {filteredTransactions.length} of{" "}
-            {transactions.length} transactions
+            Showing {filteredTransactions.length} of {transactions.length} transactions
           </p>
-
         </CardContent>
-
       </Card>
 
-      {/* Add and edit transaction dialog */}
+      {/* Add and edit form */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-
         <DialogContent className="sm:max-w-md">
-
           <DialogHeader>
-
             <DialogTitle>
-              {editingId !== null
-                ? "Edit Transaction"
-                : "Add Transaction"}
+              {editingId !== null ? "Edit Transaction" : "Add Transaction"}
             </DialogTitle>
-
             <DialogDescription>
               Enter your income or expense information.
             </DialogDescription>
-
           </DialogHeader>
 
           <form onSubmit={handleSave} className="space-y-4">
+            <Label>Transaction name</Label>
+            <Input value={name} maxLength={100}
+              onChange={(e) => setName(e.target.value)} required />
 
-            <div className="space-y-2">
+            <Label>Transaction type</Label>
+            <select value={type}
+              onChange={(e) => {
+                setType(e.target.value as "income" | "expense");
+                setCategory("");
+              }}
+              className="w-full rounded-lg border bg-white p-2">
+              <option value="expense">Expense</option>
+              <option value="income">Income</option>
+            </select>
 
-              <Label htmlFor="name">
-                Transaction name
-              </Label>
+            <Label>Category</Label>
+            <select value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full rounded-lg border bg-white p-2" required>
+              <option value="">Select category</option>
+              {categories.filter((c) => c.type === type).map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
 
-              <Input
-                id="name"
-                placeholder="e.g. Grocery shopping"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
+            <Label>Amount ($)</Label>
+            <Input type="number" min="0.01" max="1000000" step="0.01"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)} required />
 
-            </div>
+            <Label>Date</Label>
+            <Input type="date" value={date}
+              onChange={(e) => setDate(e.target.value)} required />
 
-            <div className="space-y-2">
-
-              <Label htmlFor="type">Transaction type</Label>
-
-              <select
-                id="type"
-                value={type}
-                onChange={(e) =>
-                  changeType(e.target.value as "income" | "expense")
-                }
-                className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
-              >
-                <option value="expense">Expense</option>
-                <option value="income">Income</option>
-              </select>
-
-            </div>
-
-            <div className="space-y-2">
-
-              <Label htmlFor="category">Category</Label>
-
-              <select
-                id="category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
-                required
-              >
-                {categories.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-
-            </div>
-
-            <div className="space-y-2">
-
-              <Label htmlFor="amount">Amount ($)</Label>
-
-              <Input
-                id="amount"
-                type="number"
-                min="0.01"
-                step="0.01"
-                placeholder="0.00"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                required
-              />
-
-            </div>
-
-            <div className="space-y-2">
-
-              <Label htmlFor="date">Date</Label>
-
-              <Input
-                id="date"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                required
-              />
-
-            </div>
-
-            {error && (
-              <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
-                {error}
-              </p>
-            )}
+            {error && <p className="text-sm text-red-600">{error}</p>}
 
             <DialogFooter>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setDialogOpen(false)}
-              >
+              <Button type="button" variant="outline"
+                onClick={() => setDialogOpen(false)} disabled={saving}>
                 Cancel
               </Button>
-
-              <Button type="submit">
-                {editingId !== null
-                  ? "Save Changes"
-                  : "Add Transaction"}
+              <Button type="submit" disabled={saving}>
+                {saving ? "Saving..." : "Save Transaction"}
               </Button>
-
             </DialogFooter>
-
           </form>
-
         </DialogContent>
-
       </Dialog>
 
-      {/* Delete confirmation dialog */}
-      <Dialog
-        open={deleteId !== null}
+      {/* Delete confirmation */}
+      <Dialog open={deleteId !== null}
         onOpenChange={(open) => {
           if (!open) setDeleteId(null);
-        }}
-      >
-
-        <DialogContent className="sm:max-w-md">
-
+        }}>
+        <DialogContent>
           <DialogHeader>
-
-            <DialogTitle>
-              Delete Transaction?
-            </DialogTitle>
-
+            <DialogTitle>Delete Transaction?</DialogTitle>
             <DialogDescription>
-              Are you sure you want to delete this transaction?
               This action cannot be undone.
             </DialogDescription>
-
           </DialogHeader>
 
-          <DialogFooter>
+          {error && <p className="text-red-600">{error}</p>}
 
-            <Button
-              variant="outline"
-              onClick={() => setDeleteId(null)}
-            >
+          <DialogFooter>
+            <Button variant="outline"
+              onClick={() => setDeleteId(null)} disabled={saving}>
               Cancel
             </Button>
-
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-            >
+            <Button variant="destructive"
+              onClick={handleDelete} disabled={saving}>
               Delete Transaction
             </Button>
-
           </DialogFooter>
-
         </DialogContent>
-
       </Dialog>
-
-      <p className="text-center text-xs text-muted-foreground">
-        Demo data only. Changes are temporary until database integration.
-      </p>
-
     </div>
   );
 }

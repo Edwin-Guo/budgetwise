@@ -13,6 +13,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 import {
   Wallet,
   Eye,
@@ -32,6 +34,7 @@ import {
 } from "@/components/ui/card";
 
 export default function LoginPage() {
+    const router = useRouter();
   // Login form state
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -39,10 +42,23 @@ export default function LoginPage() {
   const [message, setMessage] = useState("");
 
   // Temporary frontend submission handler
-  function handleLogin(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setMessage("Authentication will be available once the backend is connected.");
+  // Log in using Supabase
+async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
+  e.preventDefault();
+  setMessage("");
+
+  const { error } = await supabase.auth.signInWithPassword({
+    email: email,
+    password: password,
+  });
+
+  if (error) {
+    setMessage(error.message);
+    return;
   }
+
+  router.push("/dashboard");
+}
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-12">
