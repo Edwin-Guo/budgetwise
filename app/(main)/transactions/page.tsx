@@ -7,11 +7,16 @@
  * It validates and processes transaction additions, edits, and deletions.
  * It calculates financial totals and filters transaction records.
  * It displays financial information using responsive shadcn components.
+ * 
+ * Modified: Edwin Guo
+ * Date: December 8, 2026
+ * Now connects the transactions page to the database through api routes.
  */
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { authFetch } from "@/lib/authFetch";
 import {
   Plus,
   Search,
@@ -56,78 +61,14 @@ import {
 // Transaction data structure
 type Transaction = {
   id: number;
-  name: string;
-  category: string;
+  description: string | null;
+  category_id: number | null;
   type: "income" | "expense";
   amount: number;
-  date: string;
+  transaction_date: string;
 };
 
-// Temporary sample records
-const initialTransactions: Transaction[] = [
-  {
-    id: 1,
-    name: "Monthly Salary",
-    category: "Salary",
-    type: "income",
-    amount: 3500,
-    date: "2026-12-07",
-  },
-  {
-    id: 2,
-    name: "Monthly Rent",
-    category: "Housing",
-    type: "expense",
-    amount: 650,
-    date: "2026-12-06",
-  },
-  {
-    id: 3,
-    name: "Grocery Shopping",
-    category: "Groceries",
-    type: "expense",
-    amount: 195,
-    date: "2026-12-05",
-  },
-  {
-    id: 4,
-    name: "Clothing",
-    category: "Shopping",
-    type: "expense",
-    amount: 120,
-    date: "2026-12-04",
-  },
-  {
-    id: 5,
-    name: "Transportation",
-    category: "Transportation",
-    type: "expense",
-    amount: 85,
-    date: "2026-12-03",
-  },
-];
-
-// Available transaction categories
-const incomeCategories = [
-  "Salary",
-  "Freelance",
-  "Investment",
-  "Gift",
-  "Other Income",
-];
-
-const expenseCategories = [
-  "Housing",
-  "Groceries",
-  "Transportation",
-  "Shopping",
-  "Food & Dining",
-  "Entertainment",
-  "Education",
-  "Healthcare",
-  "Bills & Utilities",
-  "Other Expense",
-];
+type Category = { id: number; name: string; type: "income" | "expense" };
 
 function formatMoney(amount: number) {
   return new Intl.NumberFormat("en-CA", {
@@ -147,23 +88,53 @@ function today() {
 export default function TransactionsPage() {
   // Transaction and filter state
   const [transactions, setTransactions] =
-    useState<Transaction[]>(initialTransactions);
-
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("all");
-
-  // Dialog state
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [deleteId, setDeleteId] = useState<number | null>(null);
-
+    useState<Transaction[]>([]);
+    const [search, setSearch] = useState("");
+    const [filter, setFilter] = useState("all");
+    
+    // Dialog state
+    const [dialogOpen, setDialogOpen] = useState(false);
+    const [editingId, setEditingId] = useState<number | null>(null);
+    const [deleteId, setDeleteId] = useState<number | null>(null);
+    
   // Form state
   const [name, setName] = useState("");
   const [type, setType] = useState<"income" | "expense">("expense");
-  const [category, setCategory] = useState("Groceries");
+  const [category, setCategory] = useState("");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState("");
   const [error, setError] = useState("");
+  
+  // Holds the array of categories
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  
+  // Used to load the categories and the transactions to the page, runs on page load only.
+  useEffect(() => {
+    // Function inside useEffect since it can't be async
+    const load = async () => {
+      try {
+        // Requests for both the categories and transaction and waits for a response
+        const [catRes, txRes] = await Promise.all([authFetch("/api/categories"), authFetch("/api/transactions")]);
+        if (!catRes.ok || !txRes.ok) { 
+          setLoadError("Could not load transactions.");
+          setLoading(false);
+          return; 
+        }
+        // Retrieves the data from the tables
+        const catRows = await catRes.json();
+        const txRows = await txRes.json();
+        // Sets the categories and transactions for the rest of the site to use
+        setCategories(catRows);
+        setTransactions(txRows);
+      } catch { 
+        setLoadError("Could not load accounts");
+      }
+      setLoading(false);
+    };
+    load();
+  }, []);
 
   // Calculate financial totals
   const totalIncome = transactions
@@ -175,6 +146,8 @@ export default function TransactionsPage() {
     .reduce((total, item) => total + item.amount, 0);
 
   const totalBalance = totalIncome - totalExpenses;
+  // Used to get the category name from the id, since transactions row only holds the category_id
+  const categoryName = (id: number | null) => categories.find((c) => c.id === id)?.name ?? "Uncategorized";
 
   // Search and filter records
   const filteredTransactions = transactions
@@ -182,22 +155,22 @@ export default function TransactionsPage() {
       const query = search.toLowerCase();
 
       const matchesSearch =
-        item.name.toLowerCase().includes(query) ||
-        item.category.toLowerCase().includes(query);
+        (item.description?? "").toLowerCase().includes(query)  ||
+        categoryName(item.category_id).toLowerCase().includes(query);
 
       const matchesType =
         filter === "all" || item.type === filter;
 
       return matchesSearch && matchesType;
     })
-    .sort((a, b) => b.date.localeCompare(a.date));
-
+    .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date));
+    
   // Open the add transaction form
   function openAddDialog() {
     setEditingId(null);
     setName("");
     setType("expense");
-    setCategory("Groceries");
+    setCategory(String(categories.find((c) => c.type === "expense")?.id ?? ""));
     setAmount("");
     setDate(today());
     setError("");
@@ -207,11 +180,11 @@ export default function TransactionsPage() {
   // Populate the edit transaction form
   function openEditDialog(transaction: Transaction) {
     setEditingId(transaction.id);
-    setName(transaction.name);
+    setName(transaction.description ?? "");
     setType(transaction.type);
-    setCategory(transaction.category);
+    setCategory(String(transaction.category_id ?? ""));
     setAmount(transaction.amount.toString());
-    setDate(transaction.date);
+    setDate(transaction.transaction_date);
     setError("");
     setDialogOpen(true);
   }
@@ -220,15 +193,12 @@ export default function TransactionsPage() {
   function changeType(value: "income" | "expense") {
     setType(value);
 
-    setCategory(
-      value === "income"
-        ? incomeCategories[0]
-        : expenseCategories[0]
-    );
+    const first = categories.find((c) => c.type === value);  // first category of the new type
+    setCategory(String(first?.id ?? "")); 
   }
 
   // Save a new or existing transaction
-  function handleSave(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSave(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
 
     const numericAmount = Number(amount);
@@ -244,24 +214,40 @@ export default function TransactionsPage() {
       return;
     }
 
-    const transaction: Transaction = {
-      id: editingId ?? Date.now(),
-      name: name.trim(),
+    const body = {
       type,
-      category,
       amount: Math.round(numericAmount * 100) / 100,
-      date,
+      description: name.trim(),
+      category_id: Number(category),
+      transaction_date: date,
     };
+    // Saves the edit or adding of a transaction 
+    const response = await authFetch(
+      // Checks to see if there's an id to the element being edited, if not then it's adding otherwise editing
+      editingId !== null ? "/api/transactions/" + editingId : "/api/transactions",
+      {
+        method: editingId !== null ? "PUT" : "POST",
+        body: JSON.stringify(body),
+      }
+    );
+
+    if (!response.ok) {
+      const result = await response.json();
+      setError(result.error ?? "Could not save transaction.");
+      return;
+    }
+
+    const saved: Transaction = await response.json();
 
     if (editingId !== null) {
       setTransactions((previous) =>
         previous.map((item) =>
-          item.id === editingId ? transaction : item
+          item.id === editingId ? saved : item
         )
       );
     } else {
       setTransactions((previous) => [
-        transaction,
+        saved,
         ...previous,
       ]);
     }
@@ -271,7 +257,22 @@ export default function TransactionsPage() {
   }
 
   // Remove a selected transaction
-  function handleDelete() {
+  async function handleDelete() {
+    // Makes sure the deleteId isn't null
+    if (deleteId === null) return;
+    // Tries to delete based on the provided Id
+    const response = await authFetch(
+      "/api/transactions/" + deleteId,
+      {
+        method: "DELETE",
+      }
+    );
+    if (!response.ok) {
+      const result = await response.json();
+      setLoadError(result.error ?? "Could not delete transaction.");
+      setDeleteId(null);
+      return;
+    }
     setTransactions((previous) =>
       previous.filter((item) => item.id !== deleteId)
     );
@@ -279,8 +280,7 @@ export default function TransactionsPage() {
     setDeleteId(null);
   }
 
-  const categories =
-    type === "income" ? incomeCategories : expenseCategories;
+  const visibleCategories = categories.filter((item) => item.type === type);
 
   const stats = [
     {
@@ -328,7 +328,18 @@ export default function TransactionsPage() {
         </Button>
 
       </div>
+      {/* Loading message and error message if exists */}
+      {loading && (
+        <p role="status" className="text-center text-sm text-muted-foreground">
+          Loading transactions...
+        </p>
+      )}
 
+      {loadError && (
+        <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+          {loadError}
+        </p>
+      )}
       {/* Financial summary cards */}
       <div className="grid gap-4 sm:grid-cols-3">
 
@@ -442,17 +453,17 @@ export default function TransactionsPage() {
                     <TableRow key={transaction.id}>
 
                       <TableCell className="font-medium">
-                        {transaction.name}
+                        {transaction.description}
                       </TableCell>
 
                       <TableCell>
                         <Badge variant="secondary">
-                          {transaction.category}
+                          {categoryName(transaction.category_id)}
                         </Badge>
                       </TableCell>
 
                       <TableCell className="text-muted-foreground">
-                        {transaction.date}
+                        {transaction.transaction_date}
                       </TableCell>
 
                       <TableCell>
@@ -487,7 +498,7 @@ export default function TransactionsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label={`Edit ${transaction.name}`}
+                            aria-label={`Edit ${transaction.description}`}
                             onClick={() => openEditDialog(transaction)}
                           >
                             <Pencil className="h-4 w-4" />
@@ -496,7 +507,7 @@ export default function TransactionsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label={`Delete ${transaction.name}`}
+                            aria-label={`Delete ${transaction.description}`}
                             className="text-red-500 hover:bg-red-50"
                             onClick={() => setDeleteId(transaction.id)}
                           >
@@ -592,9 +603,9 @@ export default function TransactionsPage() {
                 className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
                 required
               >
-                {categories.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
+                {visibleCategories.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
                   </option>
                 ))}
               </select>
@@ -706,10 +717,6 @@ export default function TransactionsPage() {
         </DialogContent>
 
       </Dialog>
-
-      <p className="text-center text-xs text-muted-foreground">
-        Demo data only. Changes are temporary until database integration.
-      </p>
 
     </div>
   );
