@@ -7,11 +7,19 @@
  * It validates and processes budget creation, updates, and deletions.
  * It calculates spending percentages and remaining budget amounts.
  * It displays financial summaries and progress using shadcn components.
+ * 
+ * Modified: Adrianne Shean Pacifico
+ * Date: December 8, 2026
+ * Connects budgets page to the supabase database through api routes
+ * spending is calculated from the user's real expense transactions
  */
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import {authFetch} from "@/lib/authFetch";
+import type {LucideIcon} from "lucide-react";
+
 import {
   Plus,
   Pencil,
@@ -56,68 +64,40 @@ import {
 // Budget data structure
 type Budget = {
   id: number;
-  category: string;
-  limit: number;
-  spent: number;
+  category_id: number;
+  limit_amount: number;
   month: string;
 };
 
-// Available expense categories
-const categories = [
-  { name: "Groceries", icon: ShoppingCart },
-  { name: "Transportation", icon: Car },
-  { name: "Shopping", icon: ShoppingBag },
-  { name: "Housing", icon: House },
-  { name: "Food & Dining", icon: Utensils },
-  { name: "Entertainment", icon: Gamepad2 },
-  { name: "Education", icon: GraduationCap },
-  { name: "Healthcare", icon: HeartPulse },
-  { name: "Bills & Utilities", icon: Zap },
-  { name: "Other Expense", icon: Wallet },
-];
+type Category = {
+  id: number;
+  name: string;
+  type: "income" | "expense"
+};
 
-// Temporary sample budgets
-const initialBudgets: Budget[] = [
-  {
-    id: 1,
-    category: "Groceries",
-    limit: 300,
-    spent: 195,
-    month: "2026-12",
-  },
-  {
-    id: 2,
-    category: "Transportation",
-    limit: 200,
-    spent: 85,
-    month: "2026-12",
-  },
-  {
-    id: 3,
-    category: "Shopping",
-    limit: 150,
-    spent: 120,
-    month: "2026-12",
-  },
-];
+type Transaction = {
+  id: number;
+  category_id: number | null;
+  type: "income" | "expense";
+  amount: number;
+  transaction_date: string;
+};
 
-// Temporary expense records
-const sampleExpenses = [
-  { category: "Housing", amount: 650, month: "2026-12" },
-  { category: "Groceries", amount: 195, month: "2026-12" },
-  { category: "Shopping", amount: 120, month: "2026-12" },
-  { category: "Transportation", amount: 85, month: "2026-12" },
-];
-
-// Calculate spending for a category and month
-function calculateSpending(category: string, month: string) {
-  return sampleExpenses
-    .filter(
-      (item) =>
-        item.category === category && item.month === month
-    )
-    .reduce((total, item) => total + item.amount, 0);
-}
+// icons for each category name
+const categoryIcons: Record<string, LucideIcon> = {
+  Groceries: ShoppingCart,
+  Food: Utensils,
+  "Food & Dining": Utensils,
+  Rent: House,
+  Housing: House,
+  Transportation: Car,
+  Shopping: ShoppingBag,
+  Entertainment: Gamepad2,
+  Education: GraduationCap,
+  Healthcare: HeartPulse,
+  Utilities: Zap,
+  "Bills & Utilities": Zap
+};
 
 // Format amounts as Canadian currency
 function formatMoney(amount: number) {
@@ -128,12 +108,13 @@ function formatMoney(amount: number) {
 }
 
 export default function BudgetsPage() {
-  // Budget state
-  const [budgets, setBudgets] =
-    useState<Budget[]>(initialBudgets);
-
-  const [selectedMonth, setSelectedMonth] =
-    useState("2026-12");
+  // Data loaded from the database
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [selectedMonth, setSelectedMonth] = useState("2026-12");
 
   // Dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -144,96 +125,125 @@ export default function BudgetsPage() {
     useState<number | null>(null);
 
   // Form state
-  const [category, setCategory] = useState("Groceries");
+  const [categoryId, setCategoryId] = useState("");
   const [limit, setLimit] = useState("");
   const [month, setMonth] = useState("2026-12");
   const [error, setError] = useState("");
 
-  // Filter budgets by selected month
-  const filteredBudgets = budgets.filter(
-    (budget) => budget.month === selectedMonth
-  );
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const [budgetRes, catRes, txRes] = await Promise.all([
+          authFetch("/api/budgets"),
+          authFetch("/api/categories"),
+          authFetch("/api/transactions")
+        ]);
+        if (!budgetRes.ok || !catRes.ok || !txRes.ok) {
+          setLoadError("Could not load budgets");
+          setLoading(false);
+          return;
+        }
 
-  // Calculate financial summaries
-  const totalBudget = filteredBudgets.reduce(
-    (total, budget) => total + budget.limit,
-    0
-  );
+        const budgetRows = await budgetRes.json();
+        const catRows = await catRes.json();
+        const txRows = await txRes.json();
 
-  const totalSpent = filteredBudgets.reduce(
-    (total, budget) => total + budget.spent,
-    0
-  );
+        setBudgets(budgetRows);
+        setCategories(catRows);
+        setTransactions(txRows);
+      }
+      catch {
+        setLoadError("Could not load budgets.");
+      }
+      setLoading(false);
+    };
+    load();
+  }, []);
+
+  const categoryName = (id: number | null) => categories.find((c) => c.id === id)?.name ?? "Uncategorized";
+
+  const visibleCategories = categories.filter((item) => item.type === "expense");
+
+  const spentFor = (budget: Budget) => transactions.filter((item) => 
+  item.type === "expense" &&
+  item.category_id === budget.category_id &&
+  item.transaction_date.slice(0, 7) === budget.month.slice(0, 7))
+  .reduce((total, item) => total + Number(item.amount), 0);
+
+  const filteredBudgets = budgets.filter((budget) => budget.month.slice(0, 7) === selectedMonth);
+
+  const totalBudget = filteredBudgets.reduce((total, budget) => total + Number(budget.limit_amount), 0);
+
+  const totalSpent = filteredBudgets.reduce((total, budget) => total + spentFor(budget), 0);
 
   const totalRemaining = totalBudget - totalSpent;
 
-  // Open the create budget dialog
   function openAddDialog() {
     setEditingId(null);
-    setCategory("Groceries");
+    setCategoryId(String(visibleCategories[0]?.id ?? ""));
     setLimit("");
     setMonth(selectedMonth);
     setError("");
     setDialogOpen(true);
   }
 
-  // Load an existing budget into the form
   function openEditDialog(budget: Budget) {
     setEditingId(budget.id);
-    setCategory(budget.category);
-    setLimit(budget.limit.toString());
-    setMonth(budget.month);
+    setCategoryId(String(budget.category_id));
+    setLimit(String(budget.limit_amount));
+    setMonth(budget.month.slice(0, 7));
     setError("");
     setDialogOpen(true);
   }
 
-  // Create or update a budget
-  function handleSave(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSave(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
 
     const numericLimit = Number(limit);
 
-    if (
-      !category ||
-      !month ||
-      !Number.isFinite(numericLimit) ||
-      numericLimit < 0.01
-    ) {
+    if (!categoryId || !month || !limit ||  numericLimit < 0.01) {
       setError("Please enter a valid spending limit.");
       return;
     }
 
-    // Prevent duplicate category budgets in the same month
-    const duplicate = budgets.some(
-      (budget) =>
-        budget.category === category &&
-        budget.month === month &&
-        budget.id !== editingId
-    );
+    const duplicate = budgets.some((budget) => 
+    budget.category_id === Number(categoryId) &&
+    budget.month.slice(0, 7) === month &&
+    budget.id !== editingId);
 
     if (duplicate) {
-      setError(
-        "A budget already exists for this category and month."
-      );
+      setError("A budget already exists for this category and month.");
       return;
     }
 
-    const budget: Budget = {
-      id: editingId ?? Date.now(),
-      category,
-      limit: Math.round(numericLimit * 100) / 100,
-      spent: calculateSpending(category, month),
-      month,
+    const body = {
+      category_id: Number(categoryId),
+      month: month + "-01",
+      limit_amount: Math.round(numericLimit * 100) / 100
     };
+
+    const response = await authFetch(
+      editingId !== null ? "/api/budgets/" + editingId : "/api/budgets", {
+        method: editingId != null ? "PUT" : "POST",
+        body: JSON.stringify(body)
+      }
+    );
+
+    if (!response.ok) {
+      const result = await response.json();
+      setError(result.error ?? "Could not save budget.");
+      return;
+    }
+
+    const saved: Budget = await response.json();
 
     if (editingId !== null) {
       setBudgets((previous) =>
-        previous.map((item) =>
-          item.id === editingId ? budget : item
-        )
+        previous.map((item) => (item.id === editingId ? saved : item))
       );
-    } else {
-      setBudgets((previous) => [...previous, budget]);
+    } 
+    else {
+      setBudgets((previous) => [...previous, saved]);
     }
 
     setSelectedMonth(month);
@@ -241,15 +251,24 @@ export default function BudgetsPage() {
     setError("");
   }
 
-  // Delete a selected budget
-  function handleDelete() {
-    setBudgets((previous) =>
-      previous.filter((budget) => budget.id !== deleteId)
-    );
+  async function handleDelete() {
+    if (deleteId === null) {
+      return;
+    }
 
+    const response = await authFetch("/api/budgets/" + deleteId, {
+      method: "DELETE",
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      setLoadError(result.error ?? "Could not delete budget.");
+      setDeleteId(null);
+      return;
+    }
+
+    setBudgets((previous) => previous.filter((budget) => budget.id !== deleteId));
     setDeleteId(null);
   }
-
   // Summary card information
   const stats = [
     {
@@ -300,6 +319,13 @@ export default function BudgetsPage() {
         </Button>
 
       </div>
+      {loading && (
+        <p role="status" className="text-center text-sm text-muted-foreground">Loading budgets...</p>
+      )}
+
+      {loadError && (
+        <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{loadError}</p>
+      )}
 
       {/* Monthly filter */}
       <div className="flex flex-wrap items-center gap-3">
@@ -362,7 +388,7 @@ export default function BudgetsPage() {
       </div>
 
       {/* Empty state */}
-      {filteredBudgets.length === 0 && (
+      {!loading && filteredBudgets.length === 0 && (
         <Card className="bg-white">
 
           <CardContent className="flex flex-col items-center py-16 text-center">
@@ -396,16 +422,17 @@ export default function BudgetsPage() {
       <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
 
         {filteredBudgets.map((budget) => {
+          const name = categoryName(budget.category_id);
+          const limitAmount = Number(budget.limit_amount);
+          const spent = spentFor(budget);
+
           const percentage = Math.round(
-            (budget.spent / budget.limit) * 100
+            (spent / limitAmount) * 100
           );
 
-          const remaining = budget.limit - budget.spent;
+          const remaining = limitAmount - spent;
 
-          const Icon =
-            categories.find(
-              (item) => item.name === budget.category
-            )?.icon ?? Wallet;
+          const Icon = categoryIcons[name] ?? Wallet;
 
           return (
             <Card key={budget.id} className="bg-white">
@@ -422,7 +449,7 @@ export default function BudgetsPage() {
 
                     <div>
                       <CardTitle className="text-base">
-                        {budget.category}
+                        {name}
                       </CardTitle>
 
                       <CardDescription>
@@ -437,7 +464,7 @@ export default function BudgetsPage() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label={`Edit ${budget.category} budget`}
+                      aria-label={`Edit ${name} budget`}
                       onClick={() => openEditDialog(budget)}
                     >
                       <Pencil className="h-4 w-4" />
@@ -446,7 +473,7 @@ export default function BudgetsPage() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label={`Delete ${budget.category} budget`}
+                      aria-label={`Delete ${name} budget`}
                       className="text-red-500 hover:bg-red-50"
                       onClick={() => setDeleteId(budget.id)}
                     >
@@ -465,11 +492,11 @@ export default function BudgetsPage() {
                 <div>
 
                   <p className="text-2xl font-bold">
-                    {formatMoney(budget.spent)}
+                    {formatMoney(spent)}
                   </p>
 
                   <p className="mt-1 text-sm text-muted-foreground">
-                    of {formatMoney(budget.limit)} budget
+                    of {formatMoney(limitAmount)} budget
                   </p>
 
                 </div>
@@ -569,13 +596,13 @@ export default function BudgetsPage() {
 
               <select
                 id="category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
                 required
               >
-                {categories.map((item) => (
-                  <option key={item.name} value={item.name}>
+                {visibleCategories.map((item) => (
+                  <option key={item.id} value={String(item.id)}>
                     {item.name}
                   </option>
                 ))}
@@ -698,13 +725,6 @@ export default function BudgetsPage() {
         </DialogContent>
 
       </Dialog>
-
-      {/* Temporary data notice */}
-      <p className="text-center text-xs text-muted-foreground">
-        Demo data only. Budget changes are temporary until
-        database integration.
-      </p>
-
     </div>
   );
 }
