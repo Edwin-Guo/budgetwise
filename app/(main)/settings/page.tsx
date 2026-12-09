@@ -1,492 +1,290 @@
-
-/*
- * Developer: Stephanie Marquez
- * Date: December 7, 2026
- * Description: Displays account settings for BudgetWise users.
- * It accepts personal information and password form inputs.
- * It validates user information and password requirements.
- * It provides temporary feedback for frontend testing.
- * It renders account settings using responsive shadcn components.
- */
-
 "use client";
 
-import { useState } from "react";
-import {
-  User,
-  ShieldCheck,
-  Settings,
-  Save,
-  Lock,
-  CheckCircle,
-} from "lucide-react";
+import { useState, useEffect } from "react";
+import { supabase } from "@/lib/supabase";
+import { User, Settings, ShieldCheck, Save, Lock } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
+  Card, CardContent, CardHeader, CardTitle, CardDescription,
 } from "@/components/ui/card";
 
 export default function SettingsPage() {
-  // Temporary account information
-  const [name, setName] = useState("Demo User");
-  const [email, setEmail] = useState("demo@example.com");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [savedEmail, setSavedEmail] = useState("");
   const [profileMessage, setProfileMessage] = useState("");
 
-  // Password form state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [passwordError, setPasswordError] = useState("");
   const [passwordMessage, setPasswordMessage] = useState("");
 
-  // Validate personal information
-  function handleProfileSave(
-    e: React.FormEvent<HTMLFormElement>
-  ) {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  // Load the logged-in user's information
+  useEffect(() => {
+    async function loadUser() {
+      const { data, error } = await supabase.auth.getUser();
+
+      if (error || !data.user) {
+        setError("Unable to load your account. Please log in again.");
+        setLoading(false);
+        return;
+      }
+
+      setName(
+        data.user.user_metadata.full_name ||
+        data.user.user_metadata.name || ""
+      );
+
+      setEmail(data.user.email || "");
+      setSavedEmail(data.user.email || "");
+      setLoading(false);
+    }
+
+    loadUser();
+  }, []);
+
+  // Save profile information
+  async function handleProfileSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setProfileMessage("");
 
     if (!name.trim() || !email.trim()) {
-      setProfileMessage("Please complete all required fields.");
+      setProfileMessage("Please complete all fields.");
       return;
     }
 
+    setSaving(true);
+
+    const emailChanged = email.trim() !== savedEmail;
+
+    const { data, error } = await supabase.auth.updateUser({
+      data: { full_name: name.trim() },
+      ...(emailChanged ? { email: email.trim() } : {}),
+    });
+
+    setSaving(false);
+
+    if (error) {
+      setProfileMessage(error.message);
+      return;
+    }
+
+    setName(name.trim());
+    setSavedEmail(data.user?.email || savedEmail);
+
     setProfileMessage(
-      "Profile details validated. Database saving is not connected yet."
+      emailChanged && data.user?.email !== email.trim()
+        ? "Profile saved. Check your email to confirm the email change."
+        : "Profile updated successfully."
     );
   }
 
-  // Validate password change request
-  function handlePasswordChange(
-    e: React.FormEvent<HTMLFormElement>
-  ) {
+  // Verify the current password before changing it
+  async function handlePasswordChange(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-
-    setPasswordError("");
     setPasswordMessage("");
 
-    if (!currentPassword) {
-      setPasswordError("Enter your current password.");
-      return;
-    }
-
     if (newPassword.length < 8) {
-      setPasswordError(
-        "New password must contain at least 8 characters."
-      );
+      setPasswordMessage("Password must contain at least 8 characters.");
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setPasswordError("New passwords do not match.");
+      setPasswordMessage("Passwords do not match.");
       return;
     }
 
     if (currentPassword === newPassword) {
-      setPasswordError(
-        "Your new password must be different."
-      );
+      setPasswordMessage("Choose a different password.");
       return;
     }
 
-    setPasswordMessage(
-      "Password form validated. Password changes require Supabase authentication."
-    );
+    setSaving(true);
 
+    const { error: loginError } =
+      await supabase.auth.signInWithPassword({
+        email: savedEmail,
+        password: currentPassword,
+      });
+
+    if (loginError) {
+      setPasswordMessage("Unable to verify your current password.");
+      setSaving(false);
+      return;
+    }
+
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+
+    setSaving(false);
+
+    if (error) {
+      setPasswordMessage(error.message);
+      return;
+    }
+
+    setPasswordMessage("Password changed successfully.");
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
   }
 
-  const initials = name
-    .trim()
-    .split(/\s+/)
+  const initials = name.trim().split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((word) => word[0].toUpperCase())
     .join("");
 
+  if (loading) return <p>Loading settings...</p>;
+  if (error) return <p className="text-red-600">{error}</p>;
+
   return (
     <div className="mx-auto max-w-5xl space-y-8">
-
-      {/* Page heading */}
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">
-          Settings
-        </h1>
-
-        <p className="mt-2 text-muted-foreground">
+        <h1 className="text-3xl font-bold">Settings</h1>
+        <p className="text-muted-foreground">
           Manage your account and personal preferences.
         </p>
       </div>
 
       {/* Personal information */}
       <Card className="bg-white">
-
         <CardHeader>
-
-          <div className="flex items-center gap-3">
-
-            <div className="rounded-xl bg-emerald-100 p-3">
-              <User className="h-5 w-5 text-primary" />
-            </div>
-
-            <div>
-              <CardTitle>Personal Information</CardTitle>
-
-              <CardDescription>
-                Update your account details.
-              </CardDescription>
-            </div>
-
-          </div>
-
+          <CardTitle className="flex items-center gap-2">
+            <User className="h-5 w-5 text-primary" />
+            Personal Information
+          </CardTitle>
+          <CardDescription>Update your account details.</CardDescription>
         </CardHeader>
 
-        <CardContent className="space-y-6">
-
-          {/* Profile overview */}
+        <CardContent className="space-y-5">
           <div className="flex items-center gap-4 rounded-xl border p-5">
-
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xl font-bold text-primary">
-              {initials || "DU"}
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-xl font-bold text-primary">
+              {initials || "U"}
             </div>
-
-            <div className="min-w-0">
-
-              <p className="text-lg font-semibold">
-                {name || "Demo User"}
-              </p>
-
-              <p className="break-all text-sm text-muted-foreground">
-                {email}
-              </p>
-
-              <Badge variant="secondary" className="mt-2">
-                Personal Account
-              </Badge>
-
+            <div>
+              <p className="font-semibold">{name || "User"}</p>
+              <p className="text-sm text-muted-foreground">{savedEmail}</p>
             </div>
-
           </div>
 
-          {/* Profile form */}
-          <form
-            onSubmit={handleProfileSave}
-            className="space-y-5"
-          >
-
-            <div className="grid gap-5 md:grid-cols-2">
-
+          <form onSubmit={handleProfileSave} className="space-y-4">
+            <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-
-                <Label htmlFor="fullName">
-                  Full name
-                </Label>
-
-                <Input
-                  id="fullName"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setProfileMessage("");
-                  }}
-                  required
-                />
-
+                <Label htmlFor="name">Full name</Label>
+                <Input id="name" value={name}
+                  onChange={(e) => setName(e.target.value)} required />
               </div>
 
               <div className="space-y-2">
-
-                <Label htmlFor="email">
-                  Email address
-                </Label>
-
-                <Input
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    setProfileMessage("");
-                  }}
-                  required
-                />
-
+                <Label htmlFor="email">Email address</Label>
+                <Input id="email" type="email" value={email}
+                  onChange={(e) => setEmail(e.target.value)} required />
               </div>
-
             </div>
 
             {profileMessage && (
-              <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-primary">
+              <p role="status" className="rounded-lg bg-gray-50 p-3 text-sm">
                 {profileMessage}
               </p>
             )}
 
-            <Button type="submit" className="gap-2">
+            <Button type="submit" disabled={saving}>
               <Save className="h-4 w-4" />
               Save Changes
             </Button>
-
           </form>
-
         </CardContent>
-
       </Card>
 
       {/* Application preferences */}
       <Card className="bg-white">
-
         <CardHeader>
-
-          <div className="flex items-center gap-3">
-
-            <div className="rounded-xl bg-emerald-100 p-3">
-              <Settings className="h-5 w-5 text-primary" />
-            </div>
-
-            <div>
-
-              <CardTitle>Preferences</CardTitle>
-
-              <CardDescription>
-                View your application preferences.
-              </CardDescription>
-
-            </div>
-
-          </div>
-
+          <CardTitle className="flex items-center gap-2">
+            <Settings className="h-5 w-5 text-primary" />
+            Preferences
+          </CardTitle>
+          <CardDescription>View your application preferences.</CardDescription>
         </CardHeader>
 
-        <CardContent className="space-y-5">
+        <CardContent className="space-y-4">
+          <Label>Currency</Label>
+          <Input value="Canadian Dollar (CAD)" readOnly />
 
-          <div className="space-y-2">
+          <Label>Language</Label>
+          <Input value="English" readOnly />
 
-            <Label htmlFor="currency">
-              Currency
-            </Label>
-
-            <Input
-              id="currency"
-              value="Canadian Dollar (CAD)"
-              readOnly
-            />
-
-            <p className="text-xs text-muted-foreground">
-              BudgetWise currently displays financial amounts in CAD.
-            </p>
-
-          </div>
-
-          <div className="space-y-2">
-
-            <Label htmlFor="language">
-              Language
-            </Label>
-
-            <Input
-              id="language"
-              value="English"
-              readOnly
-            />
-
-          </div>
-
-          <div className="space-y-2">
-
-            <Label htmlFor="theme">
-              Appearance
-            </Label>
-
-            <Input
-              id="theme"
-              value="Light"
-              readOnly
-            />
-
-          </div>
-
+          <Label>Appearance</Label>
+          <Input value="Light" readOnly />
         </CardContent>
-
       </Card>
 
       {/* Account security */}
       <Card className="bg-white">
-
         <CardHeader>
-
-          <div className="flex items-center gap-3">
-
-            <div className="rounded-xl bg-emerald-100 p-3">
-              <ShieldCheck className="h-5 w-5 text-primary" />
-            </div>
-
-            <div>
-
-              <CardTitle>Account Security</CardTitle>
-
-              <CardDescription>
-                Manage your account password.
-              </CardDescription>
-
-            </div>
-
-          </div>
-
+          <CardTitle className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-primary" />
+            Account Security
+          </CardTitle>
+          <CardDescription>Manage your account password.</CardDescription>
         </CardHeader>
 
         <CardContent>
+          <form onSubmit={handlePasswordChange} className="space-y-4">
+            <Label htmlFor="currentPassword">Current password</Label>
+            <Input id="currentPassword" type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)} required />
 
-          <form
-            onSubmit={handlePasswordChange}
-            className="space-y-5"
-          >
+            <Label htmlFor="newPassword">New password</Label>
+            <Input id="newPassword" type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)} required />
 
-            <div className="space-y-2">
-
-              <Label htmlFor="currentPassword">
-                Current password
-              </Label>
-
-              <Input
-                id="currentPassword"
-                type="password"
-                placeholder="Enter current password"
-                value={currentPassword}
-                autoComplete="current-password"
-                onChange={(e) =>
-                  setCurrentPassword(e.target.value)
-                }
-                required
-              />
-
-            </div>
-
-            <div className="grid gap-5 md:grid-cols-2">
-
-              <div className="space-y-2">
-
-                <Label htmlFor="newPassword">
-                  New password
-                </Label>
-
-                <Input
-                  id="newPassword"
-                  type="password"
-                  placeholder="Enter new password"
-                  value={newPassword}
-                  autoComplete="new-password"
-                  onChange={(e) =>
-                    setNewPassword(e.target.value)
-                  }
-                  required
-                />
-
-                <p className="text-xs text-muted-foreground">
-                  At least 8 characters.
-                </p>
-
-              </div>
-
-              <div className="space-y-2">
-
-                <Label htmlFor="confirmPassword">
-                  Confirm new password
-                </Label>
-
-                <Input
-                  id="confirmPassword"
-                  type="password"
-                  placeholder="Confirm new password"
-                  value={confirmPassword}
-                  autoComplete="new-password"
-                  onChange={(e) =>
-                    setConfirmPassword(e.target.value)
-                  }
-                  required
-                />
-
-              </div>
-
-            </div>
-
-            {passwordError && (
-              <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
-                {passwordError}
-              </p>
-            )}
+            <Label htmlFor="confirmPassword">Confirm new password</Label>
+            <Input id="confirmPassword" type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)} required />
 
             {passwordMessage && (
-              <p role="status" className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-primary">
-                <CheckCircle className="h-4 w-4 shrink-0" />
+              <p role="status" className="rounded-lg bg-gray-50 p-3 text-sm">
                 {passwordMessage}
               </p>
             )}
 
-            <Button type="submit" className="gap-2">
+            <Button type="submit" disabled={saving}>
               <Lock className="h-4 w-4" />
               Change Password
             </Button>
-
           </form>
-
         </CardContent>
-
       </Card>
 
       {/* Application information */}
       <Card className="bg-white">
-
         <CardHeader>
-
           <CardTitle>About BudgetWise</CardTitle>
-
-          <CardDescription>
-            Personal Finance & Budget Tracker
-          </CardDescription>
-
+          <CardDescription>Personal Finance & Budget Tracker</CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-3 text-sm">
-
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">
-              Version
-            </span>
-            <span>1.0.0 (Development)</span>
-          </div>
-
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">
-              Developed by
-            </span>
-            <span>Team Sea</span>
-          </div>
-
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">
-              Project
-            </span>
-            <span>SAIT Web Development</span>
-          </div>
-
+          <p>Version: 1.0.0 (Development)</p>
+          <p>Developed by: Team Sea</p>
+          <p>Project: SAIT Web Development</p>
         </CardContent>
-
       </Card>
-
-      <p className="text-center text-xs text-muted-foreground">
-        Account settings are currently in frontend demo mode.
-        Actual changes require backend integration.
-      </p>
-
     </div>
   );
 }
